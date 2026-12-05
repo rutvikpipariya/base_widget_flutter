@@ -1,6 +1,8 @@
 /// [BasePrefs]: synchronous `SharedPreferences` after a one-time `init()`.
 library;
 
+import 'dart:convert';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Synchronous access to [SharedPreferences] after a one-time [init].
@@ -96,6 +98,34 @@ class BasePrefs {
   /// Stores a list of strings.
   static Future<bool> setStringList(String key, List<String> value) =>
       instance.setStringList(key, value);
+
+  /// Reads a JSON object stored with [setJson].
+  ///
+  /// Returns null when the key is unset or the stored text is not a JSON
+  /// object, so a corrupt value never crashes start-up.
+  ///
+  /// ```dart
+  /// final settings = BasePrefs.getJson('settings') ?? const {};
+  /// ```
+  static Map<String, dynamic>? getJson(String key) {
+    final raw = instance.getString(key);
+    if (raw == null) {
+      return null;
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// Stores [value] as a JSON string.
+  ///
+  /// [value] must be JSON-encodable: maps, lists, strings, numbers, bools
+  /// and null, or objects with a `toJson()` method.
+  static Future<bool> setJson(String key, Map<String, dynamic> value) =>
+      instance.setString(key, jsonEncode(value));
 
   /// Whether a value is stored under [key].
   static bool containsKey(String key) => instance.containsKey(key);

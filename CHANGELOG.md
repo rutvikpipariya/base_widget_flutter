@@ -1,5 +1,64 @@
 # Changelog
 
+## 3.0.0
+
+**Upgrading from 2.x takes about five minutes.** Follow the
+[step-by-step guide in the README](https://github.com/rutvikpipariya/base_widget_flutter#-upgrading-from-2x).
+
+**Breaking changes**
+
+* `BaseNotificationService` moved to its own import, so the main library now
+  runs on the web with WebAssembly (WASM). If you use notifications, add:
+  `import 'package:base_widget_flutter/notifications.dart';`
+* The package now uses Flutter's new
+  [`material_ui`](https://pub.dev/packages/material_ui) package instead of the
+  deprecated built-in `package:flutter/material.dart`. Apps that still use the
+  built-in Material library keep working: `BaseWidget`, `BaseStateView` and
+  `BaseFutureView` detect it and bring your theme, localizations and snack
+  bars across automatically.
+* Needs Flutter 3.47 or newer and Dart 3.13 or newer.
+* `flutter_local_notifications` now needs `^22.3.0` (for
+  `openSettings()`). It stays on 22.x on purpose: 23.x would force every
+  Android app to raise `compileSdk` to 37, even apps that never show a
+  notification.
+
+**New**
+
+* `BaseFutureView`: give it a function that loads data and it shows the
+  loading spinner, the empty message, the error with a retry button, or your
+  content by itself. It has pull-to-refresh, reloads when `loadKey` changes
+  (search, filters), ignores answers that arrive after a newer load has
+  started, and keeps the old data when a refresh fails.
+* `BaseStateView.onRefresh`: pull-to-refresh that also works in the empty and
+  error states, so users can pull an empty list to check again.
+* `BaseStateMessage`: the icon, title, message and button layout of the
+  built-in empty and error states, for building your own custom states.
+* `BaseApiClient` token refresh: `onTokenRefresh` renews an expired token
+  after a `401` and resends the request once. Requests that fail together
+  share one refresh. `onSessionExpired` runs when the session cannot be renewed,
+  so you can sign the user out.
+* `BaseApiClient` retries: `maxRetries` and `retryDelay` resend GET, HEAD,
+  PUT and DELETE requests after timeouts, connection errors and
+  `502`/`503`/`504`. POST and PATCH are never retried.
+* `BaseWidget.onPopBlocked`: runs when the user presses back while `canPop`
+  is `false`, for a "Discard changes?" prompt.
+* `Color.toHex()`: the opposite of `'#1364FF'.toColor()`.
+* `BasePrefs.getJson` and `BasePrefs.setJson`: store a small JSON object, such
+  as user settings, in one call. A corrupt value reads back as `null` instead
+  of crashing.
+* `BaseNotificationService.openSettings()`: opens the system page where the
+  user can turn notifications back on.
+
+**Docs and housekeeping**
+
+* README rewritten for beginners: a 5-minute quick start, an
+  "I want to… → use this" table, copy-paste recipes and a troubleshooting
+  section.
+* The example app has a new **Auto load** tab and a "Discard changes?" demo.
+* Code uses Dart dot shorthands (`.center` instead of
+  `MainAxisAlignment.center`), applied with
+  [`dot_shorthand`](https://pub.dev/packages/dot_shorthand).
+
 ## 2.1.0
 
 **New**

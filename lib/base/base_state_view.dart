@@ -2,7 +2,8 @@
 /// states every data-driven screen has.
 library;
 
-import 'package:flutter/material.dart';
+import 'package:base_widget_flutter/src/material_bridge.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// The state a [BaseStateView] is showing.
 enum BaseViewState {
@@ -41,7 +42,12 @@ enum BaseViewState {
 ///
 /// Colours and text come from the ambient [Theme], so dark mode works. Pass
 /// [loadingBuilder], [emptyBuilder] or [errorBuilder] to replace a state
-/// entirely, e.g. with your own illustration.
+/// entirely, e.g. with your own illustration or a [BaseStateMessage].
+///
+/// Pass [onRefresh] for pull-to-refresh. It works in the empty and error
+/// states too, so a user can pull an empty list to check again.
+///
+/// To have the states driven for you by a future, use [BaseFutureView].
 class BaseStateView extends StatelessWidget {
   /// Creates a view that shows [child] in the [BaseViewState.content] state.
   const BaseStateView({
@@ -59,6 +65,7 @@ class BaseStateView extends StatelessWidget {
     this.loadingBuilder,
     this.emptyBuilder,
     this.errorBuilder,
+    this.onRefresh,
     this.duration = const Duration(milliseconds: 250),
   });
 
@@ -102,48 +109,120 @@ class BaseStateView extends StatelessWidget {
   /// Replaces the default error state.
   final WidgetBuilder? errorBuilder;
 
+  /// Enables pull-to-refresh in the content, empty and error states.
+  ///
+  /// The returned future keeps the refresh indicator visible until it
+  /// completes. In the content state [child] must be scrollable; use
+  /// `AlwaysScrollableScrollPhysics` so short lists can still be pulled. The
+  /// empty and error states are made pullable for you.
+  final RefreshCallback? onRefresh;
+
   /// Length of the cross-fade between states.
   final Duration duration;
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedSwitcher(
-      duration: duration,
-      child: KeyedSubtree(key: ValueKey(state), child: _buildState(context)),
+    return MaterialBridge(
+      child: Builder(
+        builder: (context) {
+          final view = AnimatedSwitcher(
+            duration: duration,
+            child: KeyedSubtree(
+              key: ValueKey(state),
+              child: _buildState(context),
+            ),
+          );
+          final refresh = onRefresh;
+          if (refresh == null || state == .loading) {
+            return view;
+          }
+          return RefreshIndicator(onRefresh: refresh, child: view);
+        },
+      ),
     );
   }
 
+  Widget _pullable(Widget child) =>
+      onRefresh == null ? child : _Pullable(child: child);
+
   Widget _buildState(BuildContext context) {
     switch (state) {
-      case BaseViewState.loading:
+      case .loading:
         return loadingBuilder?.call(context) ??
             const Center(child: CircularProgressIndicator());
-      case BaseViewState.empty:
-        return emptyBuilder?.call(context) ??
-            _Message(icon: emptyIcon, title: emptyTitle, message: emptyMessage);
-      case BaseViewState.error:
-        return errorBuilder?.call(context) ??
-            _Message(
-              icon: errorIcon,
-              title: errorTitle,
-              message: errorMessage,
-              isError: true,
-              action: onRetry == null
-                  ? null
-                  : FilledButton.tonalIcon(
-                      onPressed: onRetry,
-                      icon: const Icon(Icons.refresh),
-                      label: Text(retryLabel),
-                    ),
-            );
-      case BaseViewState.content:
+      case .empty:
+        return _pullable(
+          emptyBuilder?.call(context) ??
+              BaseStateMessage(
+                icon: emptyIcon,
+                title: emptyTitle,
+                message: emptyMessage,
+              ),
+        );
+      case .error:
+        return _pullable(
+          errorBuilder?.call(context) ??
+              BaseStateMessage(
+                icon: errorIcon,
+                title: errorTitle,
+                message: errorMessage,
+                isError: true,
+                action: onRetry == null
+                    ? null
+                    : FilledButton.tonalIcon(
+                        onPressed: onRetry,
+                        icon: const Icon(Icons.refresh),
+                        label: Text(retryLabel),
+                      ),
+              ),
+        );
+      case .content:
         return child;
     }
   }
 }
 
-class _Message extends StatelessWidget {
-  const _Message({
+/// Makes a non-scrollable state fill the viewport and respond to a pull.
+class _Pullable extends StatelessWidget {
+  const _Pullable({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// The centred icon, title, message and action that [BaseStateView] shows
+/// for its empty and error states.
+///
+/// Use it to build a custom state that still matches the defaults:
+///
+/// ```dart
+/// BaseStateView(
+///   state: state,
+///   emptyBuilder: (_) => BaseStateMessage(
+///     icon: Icons.search_off,
+///     title: 'No results',
+///     message: 'Try a different search term.',
+///     action: TextButton(onPressed: clear, child: const Text('Clear')),
+///   ),
+///   child: results,
+/// )
+/// ```
+class BaseStateMessage extends StatelessWidget {
+  /// Creates a state message.
+  const BaseStateMessage({
+    super.key,
     required this.icon,
     required this.title,
     this.message,
@@ -151,10 +230,19 @@ class _Message extends StatelessWidget {
     this.action,
   });
 
+  /// Icon shown in a tinted circle above [title].
   final IconData icon;
+
+  /// Headline.
   final String title;
+
+  /// Optional explanation under [title].
   final String? message;
+
+  /// Tints the icon with the theme's error colour instead of its primary.
   final bool isError;
+
+  /// Optional widget under the text, usually a button.
   final Widget? action;
 
   @override
@@ -165,24 +253,20 @@ class _Message extends StatelessWidget {
 
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(32),
+        padding: const .all(32),
         child: Column(
-          mainAxisSize: MainAxisSize.min,
+          mainAxisSize: .min,
           children: [
             Container(
-              padding: const EdgeInsets.all(20),
+              padding: const .all(20),
               decoration: BoxDecoration(
                 color: accent.withValues(alpha: 0.12),
-                shape: BoxShape.circle,
+                shape: .circle,
               ),
               child: Icon(icon, size: 40, color: accent),
             ),
             const SizedBox(height: 20),
-            Text(
-              title,
-              style: theme.textTheme.titleMedium,
-              textAlign: TextAlign.center,
-            ),
+            Text(title, style: theme.textTheme.titleMedium, textAlign: .center),
             if (message != null) ...[
               const SizedBox(height: 8),
               Text(
@@ -190,7 +274,7 @@ class _Message extends StatelessWidget {
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
-                textAlign: TextAlign.center,
+                textAlign: .center,
               ),
             ],
             if (action != null) ...[const SizedBox(height: 24), action!],

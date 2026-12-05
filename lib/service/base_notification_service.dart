@@ -108,8 +108,8 @@ class BaseNotificationService {
     required String body,
     int? id,
     String? payload,
-    Importance importance = Importance.high,
-    Priority priority = Priority.high,
+    Importance importance = .high,
+    Priority priority = .high,
   }) => _plugin.show(
     id: id ?? _autoId++,
     title: title,
@@ -126,6 +126,19 @@ class BaseNotificationService {
       iOS: const DarwinNotificationDetails(),
     ),
   );
+
+  /// Opens the system page where the user manages this app's notification
+  /// permission, e.g. after they declined the prompt.
+  ///
+  /// Returns whether a settings page was opened. Supported on Android, iOS
+  /// and macOS; returns false elsewhere.
+  static Future<bool> openSettings() async {
+    try {
+      return await _plugin.openAppNotificationSettings() ?? false;
+    } on UnsupportedError {
+      return false;
+    }
+  }
 
   /// Removes the notification with [id].
   static Future<void> cancel(int id) => _plugin.cancel(id: id);

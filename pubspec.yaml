@@ -1,8 +1,9 @@
 name: base_widget_flutter
 description: >-
-  Scaffold wrapper with a blurred loading overlay, pull-to-refresh, loading /
-  empty / error states, text styles, hex colours, SVG, API and prefs helpers.
-version: 2.1.5
+  Build Flutter screens faster: loading overlay, automatic loading, empty and
+  error states, pull-to-refresh, API client with token refresh, and prefs
+  helpers.
+version: 3.0.0
 homepage: https://github.com/rutvikpipariya/base_widget_flutter
 repository: https://github.com/rutvikpipariya/base_widget_flutter
 issue_tracker: https://github.com/rutvikpipariya/base_widget_flutter/issues
@@ -25,18 +26,21 @@ screenshots:
     path: screenshots/states.png
 
 environment:
-  sdk: ^3.9.0
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
 
 dependencies:
   flutter:
     sdk: flutter
   dio: ^5.9.0
-  flutter_local_notifications: ^22.0.1
+  flutter_local_notifications: ^22.3.0
   flutter_svg: ^2.3.0
   geolocator: ^14.0.2
+  material_ui: ^1.11.0
   shared_preferences: ^2.5.3
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  dot_shorthand: ^1.1.2
   flutter_lints: ^6.0.0

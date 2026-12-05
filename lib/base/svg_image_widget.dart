@@ -28,8 +28,8 @@ class SvgImageWidget extends StatelessWidget {
     this.height,
     this.width,
     this.color,
-    this.fit = BoxFit.contain,
-    this.alignment = Alignment.center,
+    this.fit = .contain,
+    this.alignment = .center,
     this.semanticsLabel,
   });
 
@@ -68,8 +68,6 @@ class SvgImageWidget extends StatelessWidget {
     fit: fit,
     alignment: alignment,
     semanticsLabel: semanticsLabel,
-    colorFilter: color == null
-        ? null
-        : ColorFilter.mode(color!, BlendMode.srcIn),
+    colorFilter: color == null ? null : .mode(color!, .srcIn),
   );
 }

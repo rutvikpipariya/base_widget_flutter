@@ -2,9 +2,8 @@
 /// and back-navigation control.
 library;
 
-import 'dart:ui' show ImageFilter;
-
-import 'package:flutter/material.dart';
+import 'package:base_widget_flutter/src/material_bridge.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A [Scaffold] wrapper that gives every screen in an app the same structure.
 ///
@@ -27,6 +26,7 @@ class BaseWidget extends StatelessWidget {
     required this.body,
     this.bodyAppBar,
     this.canPop = true,
+    this.onPopBlocked,
     this.isLoading = false,
     this.loadingIndicator,
     this.loadingMessage,
@@ -54,6 +54,24 @@ class BaseWidget extends StatelessWidget {
   /// Set to `false` to block the system back gesture and button, for example
   /// while a form has unsaved changes. Defaults to `true`.
   final bool canPop;
+
+  /// Called when the user tries to leave while [canPop] is `false`.
+  ///
+  /// The usual place to ask "Discard changes?" and pop yourself if they
+  /// agree:
+  ///
+  /// ```dart
+  /// BaseWidget(
+  ///   canPop: !_hasChanges,
+  ///   onPopBlocked: () async {
+  ///     if (await confirmDiscard(context) && context.mounted) {
+  ///       Navigator.of(context).pop();
+  ///     }
+  ///   },
+  ///   body: form,
+  /// )
+  /// ```
+  final VoidCallback? onPopBlocked;
 
   /// Whether to cover [body] with a barrier and a progress indicator.
   ///
@@ -136,7 +154,7 @@ class BaseWidget extends StatelessWidget {
             child: isLoading
                 ? KeyedSubtree(
                     key: const ValueKey('loading'),
-                    child: _buildOverlay(context),
+                    child: Builder(builder: _buildOverlay),
                   )
                 : const SizedBox.shrink(),
           ),
@@ -146,24 +164,40 @@ class BaseWidget extends StatelessWidget {
 
     if (dismissKeyboardOnTap) {
       content = GestureDetector(
-        behavior: HitTestBehavior.opaque,
+        behavior: .opaque,
         onTap: () => FocusScope.of(context).unfocus(),
         child: content,
       );
     }
 
-    return PopScope(
+    return PopScope<dynamic>(
       canPop: canPop,
-      child: Scaffold(
-        backgroundColor: backgroundColor,
-        appBar: bodyAppBar,
-        body: content,
-        floatingActionButton: floatingActionButton,
-        bottomNavigationBar: bottomNavigationBar,
-        drawer: drawer,
-        endDrawer: endDrawer,
-        resizeToAvoidBottomInset: resizeToAvoidBottomInset,
-      ),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          onPopBlocked?.call();
+        }
+      },
+      child: MaterialBridge.isLegacy(context)
+          ? MaterialBridge.legacyScaffold(
+              backgroundColor: backgroundColor,
+              appBar: bodyAppBar,
+              body: content,
+              floatingActionButton: floatingActionButton,
+              bottomNavigationBar: bottomNavigationBar,
+              drawer: drawer,
+              endDrawer: endDrawer,
+              resizeToAvoidBottomInset: resizeToAvoidBottomInset,
+            )
+          : Scaffold(
+              backgroundColor: backgroundColor,
+              appBar: bodyAppBar,
+              body: content,
+              floatingActionButton: floatingActionButton,
+              bottomNavigationBar: bottomNavigationBar,
+              drawer: drawer,
+              endDrawer: endDrawer,
+              resizeToAvoidBottomInset: resizeToAvoidBottomInset,
+            ),
     );
   }
 
@@ -178,11 +212,11 @@ class BaseWidget extends StatelessWidget {
     final message = loadingMessage;
 
     return Stack(
-      fit: StackFit.expand,
+      fit: .expand,
       children: [
         if (loadingBlur > 0)
           BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: loadingBlur, sigmaY: loadingBlur),
+            filter: .blur(sigmaX: loadingBlur, sigmaY: loadingBlur),
             child: barrier,
           )
         else
@@ -192,12 +226,9 @@ class BaseWidget extends StatelessWidget {
               ? indicator
               : Card(
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 28,
-                      vertical: 24,
-                    ),
+                    padding: const .symmetric(horizontal: 28, vertical: 24),
                     child: Column(
-                      mainAxisSize: MainAxisSize.min,
+                      mainAxisSize: .min,
                       children: [
                         indicator,
                         const SizedBox(height: 16),

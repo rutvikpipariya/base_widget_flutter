@@ -1,10 +1,11 @@
-/// [BaseApiClient]: a configured `Dio` with bearer auth, a loading signal and
-/// logging.
+/// [BaseApiClient]: a configured `Dio` with bearer auth, token refresh,
+/// retries, a loading signal and logging.
 library;
 
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show VoidCallback;
 
 /// Supplies the bearer token for each request, or null when signed out.
 typedef TokenProvider = FutureOr<String?> Function();
@@ -12,11 +13,16 @@ typedef TokenProvider = FutureOr<String?> Function();
 /// Receives one line of request/response logging.
 typedef ApiLogger = void Function(String message);
 
+/// Gets a new access token after a `401`. Return true when the token from
+/// [TokenProvider] is now fresh, false when the session cannot be renewed.
+typedef TokenRefresher = FutureOr<bool> Function();
+
 /// Called with true when the first request starts and false when the last
 /// one finishes.
 typedef LoadingCallback = void Function(bool isLoading);
 
-/// A configured [Dio] client with bearer auth, a loading signal and logging.
+/// A configured [Dio] client with bearer auth, token refresh, retries, a
+/// loading signal and logging.
 ///
 /// ```dart
 /// final api = BaseApiClient(
@@ -33,6 +39,41 @@ typedef LoadingCallback = void Function(bool isLoading);
 /// Every method returns Dio's own [Response], so parse it with whatever model
 /// layer you already have. Pass `showLoader: false` on a request that should
 /// stay silent, such as background polling.
+///
+/// ## Token refresh
+///
+/// Give [onTokenRefresh] and an authenticated request that gets a `401` is
+/// sent again once with the new token. Requests that fail together share a
+/// single refresh. When the refresh fails, or the retry is rejected too,
+/// [onSessionExpired] runs so you can sign the user out:
+///
+/// ```dart
+/// final api = BaseApiClient(
+///   baseUrl: 'https://api.example.com',
+///   tokenProvider: () => tokens.access,
+///   onTokenRefresh: () async {
+///     final res = await refreshApi.post(
+///       '/auth/refresh',
+///       data: {'refresh_token': tokens.refresh},
+///       authenticated: false,
+///     );
+///     if (res.statusCode != 200) return false;
+///     await tokens.save(res.data as Map<String, dynamic>);
+///     return true;
+///   },
+///   onSessionExpired: () => authBloc.add(SignedOut()),
+/// );
+/// ```
+///
+/// Call the refresh endpoint from a separate client, or with
+/// `authenticated: false`, so its own `401` cannot trigger another refresh.
+///
+/// ## Retries
+///
+/// Set [maxRetries] to resend GET, HEAD, PUT and DELETE requests that fail
+/// with a timeout, a connection error or a `502`/`503`/`504`. Each retry
+/// waits [retryDelay] times the attempt number. POST and PATCH are never
+/// retried, because repeating them can create duplicates.
 class BaseApiClient {
   /// Creates a client pointed at [baseUrl].
   ///
@@ -44,6 +85,10 @@ class BaseApiClient {
     this.tokenProvider,
     this.onLoadingChanged,
     this.logger,
+    this.onTokenRefresh,
+    this.onSessionExpired,
+    this.maxRetries = 0,
+    this.retryDelay = const Duration(milliseconds: 500),
     Duration timeout = const Duration(seconds: 45),
     String contentType = Headers.jsonContentType,
     bool Function(int? status)? validateStatus,
@@ -80,7 +125,22 @@ class BaseApiClient {
   /// other apps through logcat.
   final ApiLogger? logger;
 
+  /// Renews the access token after a `401`. Null disables refresh.
+  final TokenRefresher? onTokenRefresh;
+
+  /// Called when an authenticated request is rejected with `401` and the
+  /// token could not be refreshed. Usually signs the user out.
+  final VoidCallback? onSessionExpired;
+
+  /// How many times an idempotent request is resent after a transient
+  /// failure. `0` (the default) disables retries.
+  final int maxRetries;
+
+  /// Delay before the first retry; later retries wait proportionally longer.
+  final Duration retryDelay;
+
   int _inFlight = 0;
+  Future<bool>? _refreshing;
 
   /// Sends a GET request.
   Future<Response<dynamic>> get(
@@ -91,12 +151,18 @@ class BaseApiClient {
     bool showLoader = true,
     CancelToken? cancelToken,
     void Function(int received, int total)? onReceiveProgress,
-  }) async => dio.get<dynamic>(
-    path,
-    queryParameters: queryParameters,
-    cancelToken: cancelToken,
-    onReceiveProgress: onReceiveProgress,
-    options: await _options(headers, authenticated, showLoader),
+  }) => _send(
+    'GET',
+    headers,
+    authenticated,
+    showLoader,
+    (options, _) => dio.get<dynamic>(
+      path,
+      queryParameters: queryParameters,
+      cancelToken: cancelToken,
+      onReceiveProgress: onReceiveProgress,
+      options: options,
+    ),
   );
 
   /// Sends a POST request with a JSON-encodable [data] body.
@@ -110,14 +176,20 @@ class BaseApiClient {
     CancelToken? cancelToken,
     void Function(int sent, int total)? onSendProgress,
     void Function(int received, int total)? onReceiveProgress,
-  }) async => dio.post<dynamic>(
-    path,
-    data: data,
-    queryParameters: queryParameters,
-    cancelToken: cancelToken,
-    onSendProgress: onSendProgress,
-    onReceiveProgress: onReceiveProgress,
-    options: await _options(headers, authenticated, showLoader),
+  }) => _send(
+    'POST',
+    headers,
+    authenticated,
+    showLoader,
+    (options, _) => dio.post<dynamic>(
+      path,
+      data: data,
+      queryParameters: queryParameters,
+      cancelToken: cancelToken,
+      onSendProgress: onSendProgress,
+      onReceiveProgress: onReceiveProgress,
+      options: options,
+    ),
   );
 
   /// Sends a PATCH request.
@@ -129,12 +201,18 @@ class BaseApiClient {
     bool authenticated = true,
     bool showLoader = true,
     CancelToken? cancelToken,
-  }) async => dio.patch<dynamic>(
-    path,
-    data: data,
-    queryParameters: queryParameters,
-    cancelToken: cancelToken,
-    options: await _options(headers, authenticated, showLoader),
+  }) => _send(
+    'PATCH',
+    headers,
+    authenticated,
+    showLoader,
+    (options, _) => dio.patch<dynamic>(
+      path,
+      data: data,
+      queryParameters: queryParameters,
+      cancelToken: cancelToken,
+      options: options,
+    ),
   );
 
   /// Sends a PUT request.
@@ -146,12 +224,18 @@ class BaseApiClient {
     bool authenticated = true,
     bool showLoader = true,
     CancelToken? cancelToken,
-  }) async => dio.put<dynamic>(
-    path,
-    data: data,
-    queryParameters: queryParameters,
-    cancelToken: cancelToken,
-    options: await _options(headers, authenticated, showLoader),
+  }) => _send(
+    'PUT',
+    headers,
+    authenticated,
+    showLoader,
+    (options, _) => dio.put<dynamic>(
+      path,
+      data: data,
+      queryParameters: queryParameters,
+      cancelToken: cancelToken,
+      options: options,
+    ),
   );
 
   /// Sends a DELETE request.
@@ -163,18 +247,25 @@ class BaseApiClient {
     bool authenticated = true,
     bool showLoader = true,
     CancelToken? cancelToken,
-  }) async => dio.delete<dynamic>(
-    path,
-    data: data,
-    queryParameters: queryParameters,
-    cancelToken: cancelToken,
-    options: await _options(headers, authenticated, showLoader),
+  }) => _send(
+    'DELETE',
+    headers,
+    authenticated,
+    showLoader,
+    (options, _) => dio.delete<dynamic>(
+      path,
+      data: data,
+      queryParameters: queryParameters,
+      cancelToken: cancelToken,
+      options: options,
+    ),
   );
 
   /// Uploads [data] as `multipart/form-data`.
   ///
   /// [timeout] overrides the client's send timeout for this request, which
-  /// large uploads usually need.
+  /// large uploads usually need. Uploads are never retried after a failure,
+  /// but are resent once after a token refresh.
   Future<Response<dynamic>> postFormData(
     String path, {
     required FormData data,
@@ -186,11 +277,14 @@ class BaseApiClient {
     CancelToken? cancelToken,
     void Function(int sent, int total)? onSendProgress,
     void Function(int received, int total)? onReceiveProgress,
-  }) async {
-    final options = await _options(headers, authenticated, showLoader);
-    return dio.post<dynamic>(
+  }) => _send(
+    'POST',
+    headers,
+    authenticated,
+    showLoader,
+    (options, attempt) => dio.post<dynamic>(
       path,
-      data: data,
+      data: attempt == 0 ? data : data.clone(),
       queryParameters: queryParameters,
       cancelToken: cancelToken,
       onSendProgress: onSendProgress,
@@ -199,22 +293,106 @@ class BaseApiClient {
         contentType: Headers.multipartFormDataContentType,
         sendTimeout: timeout,
       ),
-    );
-  }
+    ),
+  );
 
-  Future<Options> _options(
+  Future<Response<dynamic>> _send(
+    String method,
     Map<String, dynamic>? headers,
     bool authenticated,
     bool showLoader,
+    Future<Response<dynamic>> Function(Options options, int attempt) call,
   ) async {
-    final merged = <String, dynamic>{...?headers};
-    if (authenticated) {
-      final token = await tokenProvider?.call();
-      // Omit the header entirely when signed out; sending "Bearer null"
-      // reads as a malformed token rather than as no token at all.
-      if (token != null && token.isNotEmpty) {
-        merged['Authorization'] = 'Bearer $token';
+    if (showLoader) {
+      _requestStarted();
+    }
+    try {
+      var attempt = 0;
+      var retries = 0;
+      var refreshed = false;
+      while (true) {
+        final token = authenticated ? await tokenProvider?.call() : null;
+        final options = _options(headers, token, showLoader);
+        Response<dynamic>? response;
+        DioException? failure;
+        try {
+          response = await call(options, attempt++);
+        } on DioException catch (error) {
+          failure = error;
+        }
+
+        final status = response?.statusCode ?? failure?.response?.statusCode;
+        if (authenticated && status == 401) {
+          if (!refreshed && await _renew(token)) {
+            refreshed = true;
+            continue;
+          }
+          onSessionExpired?.call();
+        } else if (failure != null &&
+            retries < maxRetries &&
+            _idempotent.contains(method) &&
+            _isTransient(failure)) {
+          retries++;
+          await Future<void>.delayed(retryDelay * retries);
+          continue;
+        }
+
+        if (failure != null) {
+          throw failure;
+        }
+        return response!;
       }
+    } finally {
+      if (showLoader) {
+        _requestFinished();
+      }
+    }
+  }
+
+  Future<bool> _renew(String? sentToken) async {
+    final refresh = onTokenRefresh;
+    if (refresh == null) {
+      return false;
+    }
+    final current = await tokenProvider?.call();
+    if (current != null && current.isNotEmpty && current != sentToken) {
+      return true;
+    }
+    return _refreshing ??= _refresh(refresh);
+  }
+
+  Future<bool> _refresh(TokenRefresher refresh) async {
+    try {
+      return await refresh();
+    } catch (error) {
+      logger?.call('✗ token refresh failed: $error');
+      return false;
+    } finally {
+      _refreshing = null;
+    }
+  }
+
+  static const Set<String> _idempotent = {'GET', 'HEAD', 'PUT', 'DELETE'};
+
+  static bool _isTransient(DioException error) => switch (error.type) {
+    .connectionTimeout ||
+    .sendTimeout ||
+    .receiveTimeout ||
+    .connectionError => true,
+    .badResponse => const {502, 503, 504}.contains(error.response?.statusCode),
+    _ => false,
+  };
+
+  Options _options(
+    Map<String, dynamic>? headers,
+    String? token,
+    bool showLoader,
+  ) {
+    final merged = <String, dynamic>{...?headers};
+    // Omit the header entirely when signed out; sending "Bearer null"
+    // reads as a malformed token rather than as no token at all.
+    if (token != null && token.isNotEmpty) {
+      merged['Authorization'] = 'Bearer $token';
     }
     return Options(
       headers: merged,

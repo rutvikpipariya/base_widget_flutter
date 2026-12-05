@@ -1,4 +1,5 @@
-/// [HexColor]: parse `'#1364FF'`-style strings into [Color]s.
+/// [HexColor] and [ColorToHex]: convert between `'#1364FF'`-style strings
+/// and [Color]s.
 library;
 
 import 'package:flutter/painting.dart';
@@ -56,6 +57,29 @@ extension HexColor on String {
     if (hex.length != 8) {
       return null;
     }
-    return Color(int.parse(hex, radix: 16));
+    return Color(.parse(hex, radix: 16));
+  }
+}
+
+/// Formats [Color]s as hex strings, the inverse of [HexColor.toColor].
+extension ColorToHex on Color {
+  /// This colour as a hex string, e.g. `'#1364FF'`.
+  ///
+  /// [includeAlpha] prefixes the alpha channel (`'#801364FF'`), matching the
+  /// `AARRGGBB` order [HexColor.toColor] reads. It is added automatically
+  /// when the colour is not fully opaque, unless [includeAlpha] is `false`.
+  ///
+  /// ```dart
+  /// const Color(0xFF1364FF).toHex();                   // '#1364FF'
+  /// const Color(0x801364FF).toHex();                   // '#801364FF'
+  /// const Color(0xFF1364FF).toHex(leadingHash: false); // '1364FF'
+  /// ```
+  String toHex({bool leadingHash = true, bool? includeAlpha}) {
+    final argb = toARGB32();
+    final withAlpha = includeAlpha ?? (argb >>> 24) != 0xFF;
+    final digits = withAlpha
+        ? argb.toRadixString(16).padLeft(8, '0')
+        : (argb & 0xFFFFFF).toRadixString(16).padLeft(6, '0');
+    return '${leadingHash ? '#' : ''}${digits.toUpperCase()}';
   }
 }

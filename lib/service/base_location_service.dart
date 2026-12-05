@@ -69,17 +69,17 @@ class BaseLocationService {
   /// [LocationFailure] otherwise.
   static Future<LocationFailure?> ensurePermission() async {
     if (!await Geolocator.isLocationServiceEnabled()) {
-      return LocationFailure.serviceDisabled;
+      return .serviceDisabled;
     }
 
     var permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
+    if (permission == .denied) {
       permission = await Geolocator.requestPermission();
     }
 
     return switch (permission) {
-      LocationPermission.denied => LocationFailure.denied,
-      LocationPermission.deniedForever => LocationFailure.deniedForever,
+      .denied => LocationFailure.denied,
+      .deniedForever => LocationFailure.deniedForever,
       _ => null,
     };
   }
@@ -88,17 +88,17 @@ class BaseLocationService {
   ///
   /// [accuracy] trades precision for battery and time to first fix.
   static Future<LocationResult> getCurrentPosition({
-    LocationAccuracy accuracy = LocationAccuracy.high,
+    LocationAccuracy accuracy = .high,
   }) async {
     final failure = await ensurePermission();
     if (failure != null) {
-      return LocationResult.failed(failure);
+      return .failed(failure);
     }
 
     final position = await Geolocator.getCurrentPosition(
       locationSettings: LocationSettings(accuracy: accuracy),
     );
-    return LocationResult.success(position);
+    return .success(position);
   }
 
   /// The last position the platform cached, if any.

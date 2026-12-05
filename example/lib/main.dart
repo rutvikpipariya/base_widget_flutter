@@ -1,5 +1,7 @@
+import 'dart:math';
+
 import 'package:base_widget_flutter/base_widget_flutter.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   // Configure the font once; every BaseTextStyles.instance getter uses it.
@@ -18,7 +20,7 @@ class ExampleApp extends StatelessWidget {
       theme: ThemeData(colorSchemeSeed: '#4F46E5'.toColor()),
       darkTheme: ThemeData(
         colorSchemeSeed: '#4F46E5'.toColor(),
-        brightness: Brightness.dark,
+        brightness: .dark,
       ),
       home: const HomeScreen(),
     );
@@ -40,7 +42,12 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       body: IndexedStack(
         index: _tab,
-        children: const [OverlayDemo(), StatesDemo(), StylesDemo()],
+        children: const [
+          OverlayDemo(),
+          AutoLoadDemo(),
+          StatesDemo(),
+          StylesDemo(),
+        ],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
@@ -49,6 +56,10 @@ class _HomeScreenState extends State<HomeScreen> {
           NavigationDestination(
             icon: Icon(Icons.hourglass_empty),
             label: 'Overlay',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.cloud_download_outlined),
+            label: 'Auto load',
           ),
           NavigationDestination(
             icon: Icon(Icons.view_carousel_outlined),
@@ -61,8 +72,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-/// `isLoading` with a blurred overlay and a message, `canPop` and
-/// `dismissKeyboardOnTap`.
+/// `isLoading` with a blurred overlay and a message, `canPop` with
+/// `onPopBlocked`, and `dismissKeyboardOnTap`.
 class OverlayDemo extends StatefulWidget {
   const OverlayDemo({super.key});
 
@@ -72,11 +83,46 @@ class OverlayDemo extends StatefulWidget {
 
 class _OverlayDemoState extends State<OverlayDemo> {
   bool _isSaving = false;
+  bool _hasChanges = false;
 
   Future<void> _save() async {
     setState(() => _isSaving = true);
     await Future<void>.delayed(const Duration(seconds: 2));
-    if (mounted) setState(() => _isSaving = false);
+    if (mounted) {
+      setState(() {
+        _isSaving = false;
+        _hasChanges = false;
+      });
+    }
+  }
+
+  // Runs when the user presses back while there are unsaved changes.
+  Future<void> _confirmDiscard() async {
+    if (_isSaving) return;
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Discard changes?'),
+        content: const Text('Your edits have not been saved.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep editing'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Discard'),
+          ),
+        ],
+      ),
+    );
+    if (discard == true && mounted) {
+      setState(() => _hasChanges = false);
+    }
+  }
+
+  void _changed(String _) {
+    if (!_hasChanges) setState(() => _hasChanges = true);
   }
 
   @override
@@ -87,11 +133,13 @@ class _OverlayDemoState extends State<OverlayDemo> {
       isLoading: _isSaving,
       loadingMessage: 'Saving profile…',
       loadingBlur: 6,
-      // Blocks the back gesture while a save is in flight.
-      canPop: !_isSaving,
+      // Blocks the back gesture while saving or while there are unsaved
+      // edits, and asks the user what to do instead.
+      canPop: !_isSaving && !_hasChanges,
+      onPopBlocked: _confirmDiscard,
       dismissKeyboardOnTap: true,
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: const .all(20),
         children: [
           Center(
             child: CircleAvatar(
@@ -107,23 +155,26 @@ class _OverlayDemoState extends State<OverlayDemo> {
             ),
           ),
           const SizedBox(height: 24),
-          const TextField(
-            decoration: InputDecoration(
+          TextField(
+            onChanged: _changed,
+            decoration: const InputDecoration(
               labelText: 'Full name',
               border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: 16),
-          const TextField(
-            decoration: InputDecoration(
+          TextField(
+            onChanged: _changed,
+            decoration: const InputDecoration(
               labelText: 'Email',
               border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: 16),
-          const TextField(
+          TextField(
+            onChanged: _changed,
             maxLines: 3,
-            decoration: InputDecoration(
+            decoration: const InputDecoration(
               labelText: 'Bio',
               border: OutlineInputBorder(),
             ),
@@ -137,12 +188,79 @@ class _OverlayDemoState extends State<OverlayDemo> {
           const SizedBox(height: 12),
           Text(
             'Tap Save for the blurred loading overlay. Tap outside a field '
-            'to dismiss the keyboard.',
+            'to dismiss the keyboard. Type something, then press back to '
+            'see the "Discard changes?" prompt.',
             style: BaseTextStyles.instance.regular.copyWith(
               color: scheme.onSurfaceVariant,
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// `BaseFutureView`: give it a function that loads data and it shows the
+/// loading spinner, the empty message, the error with a retry button, or
+/// your list, all by itself. Pull down to refresh.
+class AutoLoadDemo extends StatefulWidget {
+  const AutoLoadDemo({super.key});
+
+  @override
+  State<AutoLoadDemo> createState() => _AutoLoadDemoState();
+}
+
+class _AutoLoadDemoState extends State<AutoLoadDemo> {
+  final _random = Random();
+  String _query = '';
+
+  // Pretends to be a server: slow, sometimes fails, filters by the search.
+  Future<List<_Order>> _fetchOrders() async {
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    if (_random.nextInt(4) == 0) {
+      throw Exception('Server did not answer');
+    }
+    final query = _query.toLowerCase();
+    return [
+      for (final order in _orders)
+        if (order.title.toLowerCase().contains(query)) order,
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return BaseWidget(
+      dismissKeyboardOnTap: true,
+      bodyAppBar: AppBar(
+        title: const Text('Auto load'),
+        bottom: PreferredSize(
+          preferredSize: const .fromHeight(64),
+          child: Padding(
+            padding: const .fromLTRB(12, 0, 12, 12),
+            child: SearchBar(
+              hintText: 'Search orders, e.g. "shoes" or "xyz"',
+              leading: const Icon(Icons.search),
+              onChanged: (value) => setState(() => _query = value),
+            ),
+          ),
+        ),
+      ),
+      body: BaseFutureView<List<_Order>>(
+        // A new search text loads again; older answers are ignored.
+        loadKey: _query,
+        load: _fetchOrders,
+        emptyIcon: Icons.search_off,
+        emptyTitle: 'No orders found',
+        emptyMessage: 'Try a different word, or pull down to refresh.',
+        // Show a friendly sentence, never the raw error text.
+        errorMessage: (_) => 'Could not load your orders. Please try again.',
+        builder: (context, orders) => ListView.separated(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const .all(12),
+          itemCount: orders.length,
+          separatorBuilder: (_, _) => const SizedBox(height: 8),
+          itemBuilder: (context, index) => _OrderTile(order: orders[index]),
+        ),
       ),
     );
   }
@@ -157,12 +275,12 @@ class StatesDemo extends StatefulWidget {
 }
 
 class _StatesDemoState extends State<StatesDemo> {
-  BaseViewState _state = BaseViewState.content;
+  BaseViewState _state = .content;
 
   Future<void> _refresh() async {
-    setState(() => _state = BaseViewState.loading);
+    setState(() => _state = .loading);
     await Future<void>.delayed(const Duration(milliseconds: 1200));
-    if (mounted) setState(() => _state = BaseViewState.content);
+    if (mounted) setState(() => _state = .content);
   }
 
   @override
@@ -171,9 +289,9 @@ class _StatesDemoState extends State<StatesDemo> {
       bodyAppBar: AppBar(
         title: const Text('Orders'),
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(56),
+          preferredSize: const .fromHeight(56),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            padding: const .fromLTRB(12, 0, 12, 12),
             child: SegmentedButton<BaseViewState>(
               showSelectedIcon: false,
               segments: const [
@@ -201,15 +319,13 @@ class _StatesDemoState extends State<StatesDemo> {
         emptyMessage: 'When you place an order, it will show up here.',
         errorMessage: 'Check your connection and try again.',
         onRetry: _refresh,
-        child: RefreshIndicator(
-          onRefresh: _refresh,
-          child: ListView.separated(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.all(12),
-            itemCount: _orders.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 8),
-            itemBuilder: (context, index) => _OrderTile(order: _orders[index]),
-          ),
+        onRefresh: _refresh,
+        child: ListView.separated(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const .all(12),
+          itemCount: _orders.length,
+          separatorBuilder: (_, _) => const SizedBox(height: 8),
+          itemBuilder: (context, index) => _OrderTile(order: _orders[index]),
         ),
       ),
     );
@@ -241,7 +357,7 @@ class _OrderTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = order.color.toColor();
     return Card(
-      margin: EdgeInsets.zero,
+      margin: .zero,
       child: ListTile(
         leading: CircleAvatar(
           backgroundColor: color.withValues(alpha: 0.15),
@@ -258,7 +374,7 @@ class _OrderTile extends StatelessWidget {
   }
 }
 
-/// `BaseTextStyles` weights and `HexColor` parsing.
+/// `BaseTextStyles` weights, and `HexColor` / `toHex` conversions.
 class StylesDemo extends StatelessWidget {
   const StylesDemo({super.key});
 
@@ -288,13 +404,13 @@ class StylesDemo extends StatelessWidget {
     return BaseWidget(
       bodyAppBar: AppBar(title: const Text('Styles')),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: const .all(20),
         children: [
           Text('BaseTextStyles', style: styles.bold),
           const SizedBox(height: 12),
           for (final (name, weight, style) in weights)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
+              padding: const .symmetric(vertical: 6),
               child: Row(
                 children: [
                   Expanded(
@@ -328,11 +444,14 @@ class StylesDemo extends StatelessWidget {
                       height: 52,
                       decoration: BoxDecoration(
                         color: hex.toColor(),
-                        borderRadius: BorderRadius.circular(14),
+                        borderRadius: .circular(14),
                       ),
                     ),
                     const SizedBox(height: 6),
-                    Text("'$hex'", style: styles.medium.copyWith(fontSize: 11)),
+                    Text(
+                      hex.toColor().toHex(),
+                      style: styles.medium.copyWith(fontSize: 11),
+                    ),
                   ],
                 ),
             ],
