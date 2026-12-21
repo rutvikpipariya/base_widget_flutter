@@ -27,6 +27,7 @@ class SvgImageWidget extends StatelessWidget {
     required this.asset,
     this.height,
     this.width,
+    this.size,
     this.color,
     this.fit = .contain,
     this.alignment = .center,
@@ -41,6 +42,10 @@ class SvgImageWidget extends StatelessWidget {
 
   /// Width in logical pixels. Null lets the SVG size itself.
   final double? width;
+
+  /// Width and height together, for square icons: `size: 24` is
+  /// `width: 24, height: 24`. [width] and [height] win when given.
+  final double? size;
 
   /// Tint applied to the whole drawing with [BlendMode.srcIn].
   ///
@@ -63,8 +68,8 @@ class SvgImageWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SvgPicture.asset(
     asset,
-    height: height,
-    width: width,
+    height: height ?? size,
+    width: width ?? size,
     fit: fit,
     alignment: alignment,
     semanticsLabel: semanticsLabel,

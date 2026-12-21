@@ -47,6 +47,33 @@ optional and stays out of your way.
   </tr>
 </table>
 
+## 🆕 What's new in 3.1
+
+Everything in 3.1 is **optional and additive**: apps on 3.0 keep working
+without changing a line.
+
+* **`BaseConfig`**: set your spinner, retry button, text styles and icon
+  colours **once** at the root, and every `BaseWidget`, `BaseStateView` and
+  `BaseFutureView` matches your design. [See below](#-baseconfig).
+* **Token refresh that fits your backend**: `shouldRefresh` (skip sign-in
+  endpoints), `isSessionRevoked` (sign out without refreshing) and
+  `expireSessionOnce` (sign out once, not once per failed request).
+  [See below](#fit-the-refresh-to-your-backend).
+* **`BaseApiResponse`**: read the common `{data, message, code}` envelope
+  safely from any response.
+* **`SafeJson`** and **`BaseValidators`**: crash-free JSON reading and
+  ready-made form validators.
+* **`BaseResponsiveCenter`** and **`BaseResponsiveScrollView`**: content that
+  stops stretching on tablets.
+* `BaseWidget`: `extendBodyBehindAppBar`, `extendBody` and `background`.
+* Per-request `timeout` on `post`, `put` and `patch`; `receiveTimeout` on
+  `postFormData`.
+* `BasePrefs.getStringOrNull`, `removeByPrefix` and `keys`.
+* `BaseLocationService.getCurrentPositionOrNull`, which never throws.
+* `SvgImageWidget(size: 24)` for square icons.
+* Works with `flutter_local_notifications` 22.x **and** 23.x, so it no longer
+  clashes with apps already on 23.
+
 ## 🆕 What's new in 3.0
 
 * **`BaseFutureView`**: give it a function that loads your data and it
@@ -83,6 +110,11 @@ about five minutes.
 | Show an SVG icon in any colour | `SvgImageWidget` | [SvgImageWidget](#-svgimagewidget) |
 | Get the user's location, with a clear reason when it fails | `BaseLocationService` | [Location](#-baselocationservice) |
 | Show a notification on the phone | `BaseNotificationService` | [Notifications](#-basenotificationservice) |
+| Make every widget here match my app's design, set once | `BaseConfig` | [BaseConfig](#-baseconfig) |
+| Stop content stretching edge to edge on tablets | `BaseResponsiveCenter` / `BaseResponsiveScrollView` | [Responsive layout](#-responsive-layout) |
+| Read JSON without `as` casts that crash | `SafeJson` | [SafeJson](#-safejson-and-baseapiresponse) |
+| Read `{data, message, code}` from my API | `BaseApiResponse` | [BaseApiResponse](#-safejson-and-baseapiresponse) |
+| Check an email, a phone number or a required field | `BaseValidators` | [BaseValidators](#-basevalidators) |
 
 ## 🚀 Quick start (5 minutes)
 
@@ -92,7 +124,7 @@ about five minutes.
 flutter pub add base_widget_flutter
 ```
 
-This adds `base_widget_flutter: ^3.0.0` under `dependencies:` in your
+This adds `base_widget_flutter: ^3.1.0` under `dependencies:` in your
 `pubspec.yaml`.
 
 **2. Import it** at the top of any Dart file where you want to use it:
@@ -499,6 +531,35 @@ final api = BaseApiClient(
 * Call the refresh endpoint with `authenticated: false` (or from a separate
   client) so its own `401` can't start another refresh.
 
+### Fit the refresh to your backend
+
+Three optional hooks, all off by default:
+
+```dart
+final api = BaseApiClient(
+  baseUrl: 'https://api.example.com',
+  tokenProvider: () => tokens.access,
+  onTokenRefresh: refreshTokens,
+  onSessionExpired: signOut,
+
+  // A 401 from sign-in means "wrong password", not "token expired":
+  // return it as it is, without refreshing or signing out.
+  shouldRefresh: (request) => !request.path.startsWith('/auth/'),
+
+  // The server says the session was revoked: refreshing can't help,
+  // so sign out straight away.
+  isSessionRevoked: (response) =>
+      (response?.data as Map?)?['code'] == 'SESSION_REVOKED',
+
+  // Five requests failing together call signOut once, not five times.
+  expireSessionOnce: true,
+);
+```
+
+With `expireSessionOnce`, `onSessionExpired` can run again after a refresh
+succeeds, after an authenticated request succeeds (the user signed in
+again), or after you call `api.resetSessionExpired()`.
+
 ### Automatic retries
 
 Phones lose signal all the time. Ask the client to try again:
@@ -544,6 +605,12 @@ early.
 | `contentType` | Default content type. | JSON |
 | `validateStatus` | Which status codes count as success. | below 500 |
 | `interceptors` | Extra dio interceptors. | none |
+| `shouldRefresh` | Which `401`s go through refresh and `onSessionExpired`. | all |
+| `isSessionRevoked` | Recognises a revoked session: no refresh, sign out. | none |
+| `expireSessionOnce` | Call `onSessionExpired` once for requests that fail together. | `false` |
+
+Per request, `post`, `put` and `patch` take a `timeout` (send and receive),
+and `postFormData` takes `timeout` (send) and `receiveTimeout`.
 
 Anything else dio can do (cancelling, downloads…) is on `api.dio`.
 
@@ -585,6 +652,10 @@ final settings = BasePrefs.getJson('settings') ?? {};          // null if missin
 
 Also available: `getInt`/`setInt`, `getDouble`/`setDouble`,
 `getStringList`/`setStringList`, `containsKey`, `remove` and `clear`.
+
+Need to know whether a value was ever saved? `getStringOrNull` returns
+`null` for a missing key instead of `''`. `removeByPrefix('draft_')` removes
+a whole group of keys, and `keys` lists everything stored.
 
 > **Never store passwords or login tokens here.** It is a plain text file on
 > the phone. Use
@@ -679,6 +750,7 @@ SvgImageWidget(
 | --- | --- |
 | `asset` | **required** |
 | `height` / `width` | SVG's own size |
+| `size` | sets `width` and `height` together |
 | `color` | SVG's own colours |
 | `fit` | `BoxFit.contain` |
 | `alignment` | `Alignment.center` |
@@ -750,6 +822,105 @@ scheduling and more, use `BaseNotificationService.plugin`.
 **Setup:** do the [Android setup](#android-setup) first, then see the
 [`flutter_local_notifications` setup guide](https://pub.dev/packages/flutter_local_notifications)
 for the Android icon, `POST_NOTIFICATIONS` permission and iOS steps.
+
+## 🎛 BaseConfig
+
+**What it does:** sets the look of this package's widgets **once**, at the
+root of your app, so they match your design without passing the same options
+on every screen.
+
+```dart
+MaterialApp(
+  builder: (context, child) => BaseConfig(
+    loadingIndicator: const MySpinner(),
+    stateTitleStyle: MyTextStyles.title,
+    stateMessageStyle: MyTextStyles.body,
+    stateIconColor: MyColors.primary,
+    stateErrorIconColor: MyColors.error,
+    retryButtonBuilder: (context, onRetry, label) =>
+        MyButton(text: label, onPressed: onRetry),
+    child: child!,
+  ),
+)
+```
+
+* Every option is optional. Anything you leave out keeps the built-in look.
+* A value passed to a widget directly (`loadingIndicator:`,
+  `loadingBuilder:`…) always wins.
+* Without a `BaseConfig`, everything looks exactly as in 3.0.
+
+## 📐 Responsive layout
+
+**What it does:** keeps your phone layout as it is, and stops content
+stretching edge to edge on tablets and foldables.
+
+```dart
+// Lists and details: capped at 720 and centred
+BaseResponsiveCenter(child: ListView(children: items))
+
+// Forms: full width on a phone; capped at 480 and centred on a tablet
+BaseResponsiveScrollView(child: Form(child: fields))
+```
+
+Both keep content out of side insets such as a notch in landscape. Change the
+widths for the whole app with
+`BaseConfig(breakpoints: BaseBreakpoints(contentMaxWidth: 640))`, or for one
+widget with `maxWidth:`.
+
+## 🧾 SafeJson and BaseApiResponse
+
+**`SafeJson`** reads JSON values without crashing. `json['id'] as int`
+throws when the server sends `"12"` or `null`; `SafeJson.asInt` returns `12`
+or `null`:
+
+```dart
+factory User.fromJson(Map<String, dynamic> json) => User(
+  id: SafeJson.asInt(json['id']),
+  name: SafeJson.asString(json['name']),
+  isAdmin: SafeJson.asBool(json['is_admin']) ?? false,
+);
+```
+
+Also `asNum`, `asDouble`, `asMap` and `asList`. They live on one class, so
+they never clash with helpers your app already has.
+
+**`BaseApiResponse`** reads the common envelope from a `BaseApiClient`
+response:
+
+```dart
+final res = BaseApiResponse.fromResponse(await api.get('/v1/orders'));
+if (res.isSuccess) {
+  final orders = SafeJson.asList(res.data);
+} else {
+  showMessage(res.message ?? 'Something went wrong');
+}
+```
+
+* `code` comes from the body's `code`, else `success` (`true` → 200,
+  anything else → 400), else the HTTP status.
+* `data` is the body's `data` when the body has a `data`, `success` or
+  `code` key, otherwise the whole body.
+* `isSuccess` is any 2xx code.
+
+## ✅ BaseValidators
+
+**What it does:** ready-made `TextFormField` validators. Every message can
+be replaced.
+
+```dart
+TextFormField(validator: BaseValidators.required(message: 'Name is required'))
+TextFormField(validator: BaseValidators.email())
+TextFormField(
+  validator: BaseValidators.digits(
+    length: 10,
+    requiredMessage: 'Please enter your phone number',
+    invalidMessage: 'Please enter a valid 10-digit phone number',
+  ),
+)
+```
+
+Values are trimmed first. Pass `isRequired: false` to let an empty value
+through.
 
 ## 🧪 Putting it together: a real screen
 

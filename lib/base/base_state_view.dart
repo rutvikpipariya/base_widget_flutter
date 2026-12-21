@@ -2,6 +2,7 @@
 /// states every data-driven screen has.
 library;
 
+import 'package:base_widget_flutter/base/base_config.dart';
 import 'package:base_widget_flutter/src/material_bridge.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -149,7 +150,11 @@ class BaseStateView extends StatelessWidget {
     switch (state) {
       case .loading:
         return loadingBuilder?.call(context) ??
-            const Center(child: CircularProgressIndicator());
+            Center(
+              child:
+                  BaseConfig.maybeOf(context)?.loadingIndicator ??
+                  const CircularProgressIndicator(),
+            );
       case .empty:
         return _pullable(
           emptyBuilder?.call(context) ??
@@ -167,13 +172,17 @@ class BaseStateView extends StatelessWidget {
                 title: errorTitle,
                 message: errorMessage,
                 isError: true,
-                action: onRetry == null
-                    ? null
-                    : FilledButton.tonalIcon(
-                        onPressed: onRetry,
-                        icon: const Icon(Icons.refresh),
-                        label: Text(retryLabel),
-                      ),
+                action: switch (onRetry) {
+                  null => null,
+                  final retry =>
+                    BaseConfig.maybeOf(context)?.retryButtonBuilder
+                            ?.call(context, retry, retryLabel) ??
+                        FilledButton.tonalIcon(
+                          onPressed: retry,
+                          icon: const Icon(Icons.refresh),
+                          label: Text(retryLabel),
+                        ),
+                },
               ),
         );
       case .content:
@@ -249,7 +258,10 @@ class BaseStateMessage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final accent = isError ? scheme.error : scheme.primary;
+    final config = BaseConfig.maybeOf(context);
+    final accent = isError
+        ? config?.stateErrorIconColor ?? scheme.error
+        : config?.stateIconColor ?? scheme.primary;
 
     return Center(
       child: Padding(
@@ -266,14 +278,20 @@ class BaseStateMessage extends StatelessWidget {
               child: Icon(icon, size: 40, color: accent),
             ),
             const SizedBox(height: 20),
-            Text(title, style: theme.textTheme.titleMedium, textAlign: .center),
+            Text(
+              title,
+              style: config?.stateTitleStyle ?? theme.textTheme.titleMedium,
+              textAlign: .center,
+            ),
             if (message != null) ...[
               const SizedBox(height: 8),
               Text(
                 message!,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
+                style:
+                    config?.stateMessageStyle ??
+                    theme.textTheme.bodyMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                 textAlign: .center,
               ),
             ],

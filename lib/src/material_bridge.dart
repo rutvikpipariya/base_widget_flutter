@@ -31,6 +31,8 @@ class MaterialBridge extends StatelessWidget {
     Widget? drawer,
     Widget? endDrawer,
     bool? resizeToAvoidBottomInset,
+    bool extendBodyBehindAppBar = false,
+    bool extendBody = false,
   }) => legacy.Scaffold(
     appBar: appBar,
     backgroundColor: backgroundColor,
@@ -39,6 +41,8 @@ class MaterialBridge extends StatelessWidget {
     drawer: drawer,
     endDrawer: endDrawer,
     resizeToAvoidBottomInset: resizeToAvoidBottomInset,
+    extendBodyBehindAppBar: extendBodyBehindAppBar,
+    extendBody: extendBody,
     body: MaterialBridge(child: body),
   );
 

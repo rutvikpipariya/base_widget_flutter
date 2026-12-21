@@ -73,6 +73,11 @@ class BasePrefs {
   static String getString(String key, {String defaultValue = ''}) =>
       instance.getString(key) ?? defaultValue;
 
+  /// Reads a [String], or null when the key is unset.
+  ///
+  /// Use this when "never stored" and "stored empty" mean different things.
+  static String? getStringOrNull(String key) => instance.getString(key);
+
   /// Reads a list of strings, or an empty list when the key is unset.
   static List<String> getStringList(
     String key, {
@@ -132,6 +137,18 @@ class BasePrefs {
 
   /// Removes the value stored under [key].
   static Future<bool> remove(String key) => instance.remove(key);
+
+  /// Removes every value whose key starts with [prefix], such as all
+  /// `draft_` entries.
+  static Future<void> removeByPrefix(String prefix) async {
+    final keys = instance.getKeys().where((key) => key.startsWith(prefix));
+    for (final key in keys.toList()) {
+      await instance.remove(key);
+    }
+  }
+
+  /// Every stored key.
+  static Set<String> get keys => instance.getKeys();
 
   /// Removes every value this app has stored.
   static Future<bool> clear() => instance.clear();

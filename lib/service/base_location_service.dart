@@ -101,6 +101,24 @@ class BaseLocationService {
     return .success(position);
   }
 
+  /// Like [getCurrentPosition], but returns null instead of a failure and
+  /// never throws.
+  ///
+  /// Use it when you only need "a position or nothing", for example to
+  /// pre-fill an address. Errors thrown by the platform, such as a timeout,
+  /// are passed to [onError] when you give one.
+  static Future<Position?> getCurrentPositionOrNull({
+    LocationAccuracy accuracy = .high,
+    void Function(Object error, StackTrace stackTrace)? onError,
+  }) async {
+    try {
+      return (await getCurrentPosition(accuracy: accuracy)).position;
+    } catch (error, stackTrace) {
+      onError?.call(error, stackTrace);
+      return null;
+    }
+  }
+
   /// The last position the platform cached, if any.
   ///
   /// Returns immediately, so it is a good placeholder while

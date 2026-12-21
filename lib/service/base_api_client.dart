@@ -21,6 +21,15 @@ typedef TokenRefresher = FutureOr<bool> Function();
 /// one finishes.
 typedef LoadingCallback = void Function(bool isLoading);
 
+/// Decides whether a `401` on [request] should go through token refresh and
+/// [BaseApiClient.onSessionExpired]. Return false for requests whose `401`
+/// means something else, such as a wrong password on a sign-in endpoint.
+typedef RefreshFilter = bool Function(RequestOptions request);
+
+/// Decides whether a `401` [response] means the session was revoked on the
+/// server, so refreshing cannot help and the user must sign in again.
+typedef SessionRevokedCheck = bool Function(Response<dynamic>? response);
+
 /// A configured [Dio] client with bearer auth, token refresh, retries, a
 /// loading signal and logging.
 ///
@@ -68,6 +77,24 @@ typedef LoadingCallback = void Function(bool isLoading);
 /// Call the refresh endpoint from a separate client, or with
 /// `authenticated: false`, so its own `401` cannot trigger another refresh.
 ///
+/// Three optional hooks fit the refresh to your backend:
+///
+/// ```dart
+/// final api = BaseApiClient(
+///   baseUrl: 'https://api.example.com',
+///   tokenProvider: () => tokens.access,
+///   onTokenRefresh: refreshTokens,
+///   onSessionExpired: signOut,
+///   // A 401 from sign-in means a wrong password, not an expired token.
+///   shouldRefresh: (request) => !request.path.startsWith('/auth/'),
+///   // The server says this session is gone: sign out without refreshing.
+///   isSessionRevoked: (response) =>
+///       (response?.data as Map?)?['code'] == 'SESSION_REVOKED',
+///   // Several requests failing together sign the user out once.
+///   expireSessionOnce: true,
+/// );
+/// ```
+///
 /// ## Retries
 ///
 /// Set [maxRetries] to resend GET, HEAD, PUT and DELETE requests that fail
@@ -89,6 +116,9 @@ class BaseApiClient {
     this.onSessionExpired,
     this.maxRetries = 0,
     this.retryDelay = const Duration(milliseconds: 500),
+    this.shouldRefresh,
+    this.isSessionRevoked,
+    this.expireSessionOnce = false,
     Duration timeout = const Duration(seconds: 45),
     String contentType = Headers.jsonContentType,
     bool Function(int? status)? validateStatus,
@@ -139,8 +169,35 @@ class BaseApiClient {
   /// Delay before the first retry; later retries wait proportionally longer.
   final Duration retryDelay;
 
+  /// Decides which `401`s go through refresh and [onSessionExpired].
+  ///
+  /// When it returns false the `401` response is returned as it is: no
+  /// refresh and no [onSessionExpired]. Null treats every authenticated
+  /// request the same, as before.
+  final RefreshFilter? shouldRefresh;
+
+  /// Recognises a `401` that means the session was revoked.
+  ///
+  /// When it returns true the client skips the refresh and calls
+  /// [onSessionExpired] straight away. Null never skips the refresh.
+  final SessionRevokedCheck? isSessionRevoked;
+
+  /// Calls [onSessionExpired] only once when several requests fail together.
+  ///
+  /// It can run again after a token refresh succeeds, after an authenticated
+  /// request succeeds, or after [resetSessionExpired]. Defaults to false,
+  /// which calls it for every request that fails.
+  final bool expireSessionOnce;
+
   int _inFlight = 0;
   Future<bool>? _refreshing;
+  bool _sessionExpired = false;
+
+  /// Lets [onSessionExpired] run again when [expireSessionOnce] is true.
+  ///
+  /// The client also does this by itself after a successful refresh or a
+  /// successful authenticated request, so most apps never need it.
+  void resetSessionExpired() => _sessionExpired = false;
 
   /// Sends a GET request.
   Future<Response<dynamic>> get(
@@ -166,6 +223,9 @@ class BaseApiClient {
   );
 
   /// Sends a POST request with a JSON-encodable [data] body.
+  ///
+  /// [timeout] overrides the client's send and receive timeouts for this
+  /// request.
   Future<Response<dynamic>> post(
     String path, {
     Object? data,
@@ -176,6 +236,7 @@ class BaseApiClient {
     CancelToken? cancelToken,
     void Function(int sent, int total)? onSendProgress,
     void Function(int received, int total)? onReceiveProgress,
+    Duration? timeout,
   }) => _send(
     'POST',
     headers,
@@ -188,11 +249,14 @@ class BaseApiClient {
       cancelToken: cancelToken,
       onSendProgress: onSendProgress,
       onReceiveProgress: onReceiveProgress,
-      options: options,
+      options: _withTimeout(options, timeout),
     ),
   );
 
   /// Sends a PATCH request.
+  ///
+  /// [timeout] overrides the client's send and receive timeouts for this
+  /// request.
   Future<Response<dynamic>> patch(
     String path, {
     Object? data,
@@ -201,6 +265,9 @@ class BaseApiClient {
     bool authenticated = true,
     bool showLoader = true,
     CancelToken? cancelToken,
+    void Function(int sent, int total)? onSendProgress,
+    void Function(int received, int total)? onReceiveProgress,
+    Duration? timeout,
   }) => _send(
     'PATCH',
     headers,
@@ -211,11 +278,16 @@ class BaseApiClient {
       data: data,
       queryParameters: queryParameters,
       cancelToken: cancelToken,
-      options: options,
+      onSendProgress: onSendProgress,
+      onReceiveProgress: onReceiveProgress,
+      options: _withTimeout(options, timeout),
     ),
   );
 
   /// Sends a PUT request.
+  ///
+  /// [timeout] overrides the client's send and receive timeouts for this
+  /// request.
   Future<Response<dynamic>> put(
     String path, {
     Object? data,
@@ -224,6 +296,9 @@ class BaseApiClient {
     bool authenticated = true,
     bool showLoader = true,
     CancelToken? cancelToken,
+    void Function(int sent, int total)? onSendProgress,
+    void Function(int received, int total)? onReceiveProgress,
+    Duration? timeout,
   }) => _send(
     'PUT',
     headers,
@@ -234,7 +309,9 @@ class BaseApiClient {
       data: data,
       queryParameters: queryParameters,
       cancelToken: cancelToken,
-      options: options,
+      onSendProgress: onSendProgress,
+      onReceiveProgress: onReceiveProgress,
+      options: _withTimeout(options, timeout),
     ),
   );
 
@@ -264,8 +341,9 @@ class BaseApiClient {
   /// Uploads [data] as `multipart/form-data`.
   ///
   /// [timeout] overrides the client's send timeout for this request, which
-  /// large uploads usually need. Uploads are never retried after a failure,
-  /// but are resent once after a token refresh.
+  /// large uploads usually need, and [receiveTimeout] its receive timeout.
+  /// Uploads are never retried after a failure, but are resent once after a
+  /// token refresh.
   Future<Response<dynamic>> postFormData(
     String path, {
     required FormData data,
@@ -277,6 +355,7 @@ class BaseApiClient {
     CancelToken? cancelToken,
     void Function(int sent, int total)? onSendProgress,
     void Function(int received, int total)? onReceiveProgress,
+    Duration? receiveTimeout,
   }) => _send(
     'POST',
     headers,
@@ -292,6 +371,7 @@ class BaseApiClient {
       options: options.copyWith(
         contentType: Headers.multipartFormDataContentType,
         sendTimeout: timeout,
+        receiveTimeout: receiveTimeout,
       ),
     ),
   );
@@ -322,12 +402,17 @@ class BaseApiClient {
         }
 
         final status = response?.statusCode ?? failure?.response?.statusCode;
-        if (authenticated && status == 401) {
-          if (!refreshed && await _renew(token)) {
+        final request = response?.requestOptions ?? failure?.requestOptions;
+        if (authenticated &&
+            status == 401 &&
+            (request == null || (shouldRefresh?.call(request) ?? true))) {
+          final revoked =
+              isSessionRevoked?.call(response ?? failure?.response) ?? false;
+          if (!revoked && !refreshed && await _renew(token)) {
             refreshed = true;
             continue;
           }
-          onSessionExpired?.call();
+          _expireSession();
         } else if (failure != null &&
             retries < maxRetries &&
             _idempotent.contains(method) &&
@@ -339,6 +424,9 @@ class BaseApiClient {
 
         if (failure != null) {
           throw failure;
+        }
+        if (authenticated && token != null && status != 401) {
+          _sessionExpired = false;
         }
         return response!;
       }
@@ -361,9 +449,23 @@ class BaseApiClient {
     return _refreshing ??= _refresh(refresh);
   }
 
+  void _expireSession() {
+    if (expireSessionOnce) {
+      if (_sessionExpired) {
+        return;
+      }
+      _sessionExpired = true;
+    }
+    onSessionExpired?.call();
+  }
+
   Future<bool> _refresh(TokenRefresher refresh) async {
     try {
-      return await refresh();
+      final renewed = await refresh();
+      if (renewed) {
+        _sessionExpired = false;
+      }
+      return renewed;
     } catch (error) {
       logger?.call('✗ token refresh failed: $error');
       return false;
@@ -382,6 +484,11 @@ class BaseApiClient {
     .badResponse => const {502, 503, 504}.contains(error.response?.statusCode),
     _ => false,
   };
+
+  static Options _withTimeout(Options options, Duration? timeout) =>
+      timeout == null
+      ? options
+      : options.copyWith(sendTimeout: timeout, receiveTimeout: timeout);
 
   Options _options(
     Map<String, dynamic>? headers,

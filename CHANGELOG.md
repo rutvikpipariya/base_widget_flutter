@@ -1,5 +1,44 @@
 # Changelog
 
+## 3.1.0
+
+**No breaking changes.** Every addition is optional, and apps on 3.0 keep
+working without changes.
+
+**Compatibility**
+
+* `flutter_local_notifications` now accepts `>=22.3.0 <24.0.0`, so apps
+  already on 23.x can add this package. Apps on 22.x are unaffected.
+* `geolocator` now accepts `^14.0.0` instead of `^14.0.2`, so apps pinned to
+  an earlier 14.x release can add this package.
+
+**New**
+
+* `BaseConfig`: app-wide defaults set once at the root: loading indicator,
+  empty and error text styles, icon colours, retry button and responsive
+  breakpoints. Values passed to a widget directly still win.
+* `BaseApiClient.shouldRefresh`: skip refresh and `onSessionExpired` for
+  chosen requests, such as sign-in endpoints.
+* `BaseApiClient.isSessionRevoked`: sign out without refreshing when the
+  server reports a revoked session.
+* `BaseApiClient.expireSessionOnce` and `resetSessionExpired()`: call
+  `onSessionExpired` once for requests that fail together. Off by default.
+* `BaseApiClient`: per-request `timeout` on `post`, `put` and `patch`,
+  `onSendProgress`/`onReceiveProgress` on `put` and `patch`, and
+  `receiveTimeout` on `postFormData`.
+* `BaseApiResponse`: reads the common `{data, message, code, extra}`
+  envelope from a dio `Response`. Never throws.
+* `SafeJson`: `asString`, `asBool`, `asNum`, `asInt`, `asDouble`, `asMap`
+  and `asList`, which return null instead of throwing.
+* `BaseValidators`: `required`, `email` and `digits` form validators with
+  custom messages.
+* `BaseResponsiveCenter`, `BaseResponsiveScrollView` and `BaseBreakpoints`.
+* `BaseWidget`: `extendBodyBehindAppBar`, `extendBody` and `background`.
+* `BasePrefs.getStringOrNull`, `BasePrefs.removeByPrefix` and
+  `BasePrefs.keys`.
+* `BaseLocationService.getCurrentPositionOrNull`, which never throws.
+* `SvgImageWidget.size`: width and height together for square icons.
+
 ## 3.0.0
 
 **Upgrading from 2.x takes about five minutes.** Follow the

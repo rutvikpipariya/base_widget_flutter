@@ -2,6 +2,7 @@
 /// and back-navigation control.
 library;
 
+import 'package:base_widget_flutter/base/base_config.dart';
 import 'package:base_widget_flutter/src/material_bridge.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -41,6 +42,9 @@ class BaseWidget extends StatelessWidget {
     this.drawer,
     this.endDrawer,
     this.resizeToAvoidBottomInset,
+    this.extendBodyBehindAppBar = false,
+    this.extendBody = false,
+    this.background,
   });
 
   /// The main content of the screen.
@@ -80,7 +84,8 @@ class BaseWidget extends StatelessWidget {
 
   /// Widget shown while [isLoading] is `true`.
   ///
-  /// Defaults to a centered [CircularProgressIndicator].
+  /// Defaults to [BaseConfig.loadingIndicator], or a centered
+  /// [CircularProgressIndicator].
   final Widget? loadingIndicator;
 
   /// Optional text shown under the loading indicator, e.g. `'Saving…'`.
@@ -132,6 +137,19 @@ class BaseWidget extends StatelessWidget {
   /// Forwarded to [Scaffold.resizeToAvoidBottomInset].
   final bool? resizeToAvoidBottomInset;
 
+  /// Forwarded to [Scaffold.extendBodyBehindAppBar]: lets [body] and
+  /// [background] continue behind a transparent app bar. Defaults to false.
+  final bool extendBodyBehindAppBar;
+
+  /// Forwarded to [Scaffold.extendBody]: lets [body] and [background]
+  /// continue behind the [bottomNavigationBar]. Defaults to false.
+  final bool extendBody;
+
+  /// Painted behind [body], such as an image or a gradient, filling the
+  /// whole body area. It is not wrapped in the [safeArea], so it can reach
+  /// under the status bar together with [extendBodyBehindAppBar].
+  final Widget? background;
+
   @override
   Widget build(BuildContext context) {
     Widget content = body;
@@ -142,6 +160,11 @@ class BaseWidget extends StatelessWidget {
 
     if (safeArea) {
       content = SafeArea(child: content);
+    }
+
+    final background = this.background;
+    if (background != null) {
+      content = Stack(fit: .expand, children: [background, content]);
     }
 
     content = Stack(
@@ -187,6 +210,8 @@ class BaseWidget extends StatelessWidget {
               drawer: drawer,
               endDrawer: endDrawer,
               resizeToAvoidBottomInset: resizeToAvoidBottomInset,
+              extendBodyBehindAppBar: extendBodyBehindAppBar,
+              extendBody: extendBody,
             )
           : Scaffold(
               backgroundColor: backgroundColor,
@@ -197,6 +222,8 @@ class BaseWidget extends StatelessWidget {
               drawer: drawer,
               endDrawer: endDrawer,
               resizeToAvoidBottomInset: resizeToAvoidBottomInset,
+              extendBodyBehindAppBar: extendBodyBehindAppBar,
+              extendBody: extendBody,
             ),
     );
   }
@@ -208,7 +235,10 @@ class BaseWidget extends StatelessWidget {
           loadingBarrierColor ??
           (loadingBlur > 0 ? Colors.black26 : Colors.black54),
     );
-    final indicator = loadingIndicator ?? const CircularProgressIndicator();
+    final indicator =
+        loadingIndicator ??
+        BaseConfig.maybeOf(context)?.loadingIndicator ??
+        const CircularProgressIndicator();
     final message = loadingMessage;
 
     return Stack(
